@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: santa
+      POSTGRES_DB: santa
+    ports: ["5432:5432"]
+  cloud:
+    build: .
+    depends_on: [postgres]
+    environment:
+      APP_TOKEN: dev-app-token
+      DATABASE_URL: postgres://postgres:santa@postgres/santa
+      CLIP_DIR: /tmp/clips
+    ports: ["8080:8080"]

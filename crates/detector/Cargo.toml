@@ -1,0 +1,12 @@
+[package]
+name = "santa-detector"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+tract-onnx = "0.21"
+
+[dev-dependencies]
+prost = "0.11"

@@ -1,0 +1,11 @@
+target/
+clips/
+tmp/
+*.onnx
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# IDE - vscode
+*.code-workspace
