@@ -1,0 +1,19 @@
+[project]
+name = "train"
+version = "0.1.0"
+description = "Add your description here"
+authors = [{ name = "Dave Piché", email = "dave.piche174@gmail.com" }]
+requires-python = ">=3.14"
+dependencies = [
+    "onnx>=1.23.2",
+    "onnxscript>=0.7.2",
+    "pillow>=13.0.0",
+    "torch>=2.15.0",
+]
+
+[project.scripts]
+train = "train:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"

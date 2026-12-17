@@ -1,11 +1,21 @@
 target/
 clips/
 tmp/
-*.onnx
 android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+tools/train/data/
+
+# Python cache
+__pycache__/
+
+# Model data
+*.onnx
+*.onnx.data
 
 # IDE - vscode
 *.code-workspace
+
+# Local development environment
+.envrc
