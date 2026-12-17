@@ -305,10 +305,10 @@ async fn stream_vp8(
 
     let result = async {
         let mut header = [0u8; 32];
-        stdout
-            .read_exact(&mut header)
-            .await
-            .context("reading IVF header")?;
+        tokio::select! {
+            result = stdout.read_exact(&mut header) => { result.context("reading IVF header")?; }
+            _ = stop.changed() => return Ok(()),
+        }
         if &header[0..4] != b"DKIF" {
             bail!("ffmpeg did not produce IVF output");
         }
@@ -324,7 +324,10 @@ async fn stream_vp8(
                 bail!("implausible frame size {len}");
             }
             let mut data = vec![0u8; len];
-            stdout.read_exact(&mut data).await?;
+            tokio::select! {
+                result = stdout.read_exact(&mut data) => { result?; }
+                _ = stop.changed() => return Ok(()),
+            }
             track
                 .write_sample(&Sample {
                     data: Bytes::from(data),

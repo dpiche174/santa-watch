@@ -37,9 +37,17 @@ Useful `run` options: `--model model.onnx --model-size 28` (train one with [tool
 without it the color heuristic is used), `--threshold`, `--confirm`, `--cooldown-secs`, `--pre-roll-secs`, `--post-roll-secs`.
 Set `RUST_LOG=debug` to see per-frame scores.
 
+On Linux, webcam capture requires MJPEG support at 640×480. The `--width` option controls
+the scaled output width, not the capture resolution.
+
 Live view needs a STUN/TURN server reachable from both the camera and the phone. The camera config
 (`~/.config/santa-camera/config.json`, `ice_servers`) and the app settings both accept `stun:host:port` or
 `turn:host:port|user|password`. Behind symmetric NATs you will need a TURN server (e.g. coturn).
+
+For a browser on the camera laptop, add `--web-port 8081` to `santa-camera run` and open
+`http://127.0.0.1:8081/`. The viewer uses WebRTC and does not require the cloud for signaling.
+It listens only on loopback, has no login, and is intended for local use only. The camera must
+still be registered to start. FFmpeg must support the `libvpx` encoder.
 
 ## Android app
 

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Santa camera live view</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+    video { display: block; width: 100%; background: #222; }
+  </style>
+</head>
+<body>
+  <h1>Santa camera live view</h1>
+  <p id="status" role="status">Connecting…</p>
+  <video id="video" autoplay playsinline muted controls></video>
+  <script>
+    const status = document.getElementById("status");
+    const video = document.getElementById("video");
+    const sessionId = crypto.randomUUID();
+    const peer = new RTCPeerConnection({iceServers: []});
+    const socket = new WebSocket(`ws://${location.host}/ws`);
+    const pendingLocal = [];
+    const pendingRemote = [];
+    let offerSent = false;
+    let messages = Promise.resolve();
+
+    function sendCandidate(candidate) {
+      socket.send(JSON.stringify({type: "live_candidate", session_id: sessionId, candidate: JSON.stringify(candidate)}));
+    }
+    function fail(error) {
+      status.textContent = `Live view error: ${error.message || error}`;
+      peer.close();
+      socket.close();
+    }
+    peer.addTransceiver("video", {direction: "recvonly"});
+    peer.ontrack = event => { video.srcObject = event.streams[0] || new MediaStream([event.track]); };
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === "connected") status.textContent = "Live";
+      if (peer.connectionState === "failed") fail("WebRTC connection failed");
+    };
+    peer.onicecandidate = event => {
+      if (!event.candidate) return;
+      if (offerSent) sendCandidate(event.candidate);
+      else pendingLocal.push(event.candidate);
+    };
+    socket.onopen = async () => {
+      try {
+        await peer.setLocalDescription(await peer.createOffer());
+        socket.send(JSON.stringify({type: "live_offer", session_id: sessionId, sdp: peer.localDescription.sdp}));
+        offerSent = true;
+        pendingLocal.splice(0).forEach(sendCandidate);
+      } catch (error) { fail(error); }
+    };
+    socket.onmessage = event => {
+      messages = messages.then(async () => {
+        const message = JSON.parse(event.data);
+        if (message.session_id !== sessionId) return;
+        if (message.type === "live_answer") {
+          await peer.setRemoteDescription({type: "answer", sdp: message.sdp});
+          for (const candidate of pendingRemote.splice(0)) await peer.addIceCandidate(candidate);
+        } else if (message.type === "live_candidate") {
+          const candidate = JSON.parse(message.candidate);
+          if (peer.remoteDescription) await peer.addIceCandidate(candidate);
+          else pendingRemote.push(candidate);
+        } else if (message.type === "live_error") {
+          throw new Error(message.message);
+        }
+      }).catch(fail);
+    };
+    socket.onerror = () => fail("signaling connection failed");
+    socket.onclose = () => {
+      if (peer.connectionState !== "closed") {
+        status.textContent = "Disconnected";
+        peer.close();
+      }
+    };
+    window.addEventListener("pagehide", () => { peer.close(); socket.close(); });
+  </script>
+</body>
+</html>

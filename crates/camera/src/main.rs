@@ -4,6 +4,7 @@ mod control;
 mod live;
 mod recorder;
 mod source;
+mod web;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -65,6 +66,9 @@ enum Cmd {
         pre_roll_secs: u64,
         #[arg(long, default_value_t = 5)]
         post_roll_secs: u64,
+        /// Enable the local browser viewer on this loopback port (0 selects a free port).
+        #[arg(long, env = "WEB_PORT")]
+        web_port: Option<u16>,
     },
 }
 
@@ -105,6 +109,7 @@ async fn main() -> Result<()> {
             width,
             pre_roll_secs,
             post_roll_secs,
+            web_port,
         } => {
             let cfg = config::Config::load(&cfg_path)?;
             let api = Arc::new(api::ApiClient::new(&cfg));
@@ -115,6 +120,15 @@ async fn main() -> Result<()> {
 
             let (frames_tx, _) = broadcast::channel(64);
             let (det_tx, det_rx) = mpsc::channel(8);
+
+            let web_server = if let Some(port) = web_port {
+                let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+                let address = listener.local_addr()?;
+                tracing::info!("local live viewer: http://{address}/");
+                Some((listener, address))
+            } else {
+                None
+            };
 
             tokio::spawn(recorder::run(
                 frames_tx.subscribe(),
@@ -136,7 +150,13 @@ async fn main() -> Result<()> {
             tokio::spawn(control::run(cfg, frames_tx.clone(), fps));
 
             tokio::select! {
-                r = source::run(source, fps, width, frames_tx) => r,
+                result = async {
+                    match web_server {
+                        Some((listener, _)) => web::serve(listener, frames_tx.clone(), fps).await,
+                        None => std::future::pending().await,
+                    }
+                } => result,
+                r = source::run(source, fps, width, frames_tx.clone()) => r,
                 _ = tokio::signal::ctrl_c() => Ok(()),
             }
         }
