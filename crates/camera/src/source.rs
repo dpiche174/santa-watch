@@ -51,7 +51,14 @@ impl Source {
         match self {
             Source::Webcam(dev) => {
                 let mut a = if cfg!(target_os = "linux") {
-                    s(&["-f", "v4l2"])
+                    s(&[
+                        "-f",
+                        "v4l2",
+                        "-input_format",
+                        "mjpeg",
+                        "-video_size",
+                        "640x480",
+                    ])
                 } else if cfg!(target_os = "macos") {
                     s(&["-f", "avfoundation", "-framerate", "30"])
                 } else {
@@ -115,7 +122,8 @@ impl JpegSplitter {
 pub async fn run(source: Source, fps: u32, width: u32, tx: broadcast::Sender<Frame>) -> Result<()> {
     loop {
         let mut child = Command::new(ffmpeg_bin())
-            .args(["-hide_banner", "-loglevel", "error"])
+            // .args(["-hide_banner", "-loglevel", "error"])
+            .args(["-hide_banner", "-loglevel", "fatal"])
             .args(source.input_args())
             .args([
                 "-vf",
@@ -164,7 +172,8 @@ pub async fn encode_clip(frames: &[Frame], fps: u32) -> Result<Vec<u8>> {
         .args([
             "-hide_banner",
             "-loglevel",
-            "error",
+            // "error",
+            "fatal",
             "-y",
             "-f",
             "image2pipe",
@@ -243,5 +252,24 @@ mod tests {
         );
         assert_eq!("file:a.mp4".parse(), Ok(Source::File("a.mp4".into())));
         assert_eq!("b.mp4".parse(), Ok(Source::File("b.mp4".into())));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_webcam_requests_mjpeg_at_640x480() {
+        let source = Source::Webcam("/dev/video2".into());
+        assert_eq!(
+            source.input_args(),
+            [
+                "-f",
+                "v4l2",
+                "-input_format",
+                "mjpeg",
+                "-video_size",
+                "640x480",
+                "-i",
+                "/dev/video2",
+            ]
+        );
     }
 }
