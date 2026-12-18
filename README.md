@@ -71,16 +71,20 @@ so sightings notify you even when the app is closed (no Firebase).
 
 `.github/workflows/deploy.yml` provisions `infra/main.bicep`, builds the Docker image into ACR and deploys the
 Container App on every push to `main` that touches the cloud service.
-Azure provides HTTPS for the generated hostname, which starts with `santa-watch`.
+Azure provides HTTPS for the generated hostname, which starts with `santawatch`.
 Find the complete URL in the workflow summary or the `appUrl` deployment output.
 No custom domain or certificate setup is required.
 
 Repository configuration:
 
 - Secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (an app registration with a GitHub OIDC
-  federated credential and Contributor on the subscription/resource group), `PG_ADMIN_PASSWORD` (URL-safe
-  characters only), `APP_TOKEN` (the token the Android app uses).
-- Variables: `AZURE_RESOURCE_GROUP`, optionally `AZURE_LOCATION`.
+  federated credential and Contributor on the resource group), `AZURE_RESOURCE_GROUP`, `PG_ADMIN_PASSWORD`
+  (URL-safe characters only), and `APP_TOKEN` (the token the Android app uses).
+
+The workflow runs automatically on matching pushes to `main`. To deploy a branch, run
+**Deploy cloud service** manually in GitHub Actions and select the branch. Configure the
+OIDC federated credential for that branch as well as `main`. The resource group must exist
+before deployment; its location determines where resources are created.
 
 Generate a 48-bit app token once, save it outside the repository, and configure the same value
 as the GitHub `APP_TOKEN` secret and in the Android app:
