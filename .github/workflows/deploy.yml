@@ -43,15 +43,20 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Ensure resource group
-        run: az group create --name "$RESOURCE_GROUP" --location "${{ vars.AZURE_LOCATION || 'eastus' }}"
+        env:
+          LOCATION: ${{ vars.AZURE_LOCATION || 'eastus' }}
+        run: az group create --name "$RESOURCE_GROUP" --location "$LOCATION"
 
       - name: Provision shared resources (ACR, Postgres, storage)
         id: infra
+        env:
+          PG_ADMIN_PASSWORD: ${{ secrets.PG_ADMIN_PASSWORD }}
+          APP_TOKEN: ${{ secrets.APP_TOKEN }}
         run: |
           az deployment group create \
             --resource-group "$RESOURCE_GROUP" \
             --template-file infra/main.bicep \
-            --parameters pgAdminPassword="${{ secrets.PG_ADMIN_PASSWORD }}" appToken="${{ secrets.APP_TOKEN }}" image="" \
+            --parameters pgAdminPassword="$PG_ADMIN_PASSWORD" appToken="$APP_TOKEN" image="" \
             --query properties.outputs.acrName.value -o tsv > acr_name.txt
           echo "acr=$(cat acr_name.txt)" >> "$GITHUB_OUTPUT"
 
@@ -65,11 +70,14 @@ jobs:
 
       - name: Deploy container app
         id: app
+        env:
+          PG_ADMIN_PASSWORD: ${{ secrets.PG_ADMIN_PASSWORD }}
+          APP_TOKEN: ${{ secrets.APP_TOKEN }}
         run: |
           URL=$(az deployment group create \
             --resource-group "$RESOURCE_GROUP" \
             --template-file infra/main.bicep \
-            --parameters pgAdminPassword="${{ secrets.PG_ADMIN_PASSWORD }}" appToken="${{ secrets.APP_TOKEN }}" image="$IMAGE" \
+            --parameters pgAdminPassword="$PG_ADMIN_PASSWORD" appToken="$APP_TOKEN" image="$IMAGE" \
             --query properties.outputs.appUrl.value -o tsv)
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "Deployed to $URL" >> "$GITHUB_STEP_SUMMARY"
