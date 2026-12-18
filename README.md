@@ -33,9 +33,14 @@ cargo run -p santa-camera -- register --server http://localhost:8080 --code ABCD
 cargo run -p santa-camera -- run --source webcam            # or: --source santa-video.mp4
 ```
 
-Useful `run` options: `--model model.onnx --model-size 28` (train one with [tools/train](tools/train/train.py);
+Useful `run` options: `--model model.onnx --model-size 28` (train one with [tools/train](tools/train/src/train/__init__.py);
 without it the color heuristic is used), `--threshold`, `--confirm`, `--cooldown-secs`, `--pre-roll-secs`, `--post-roll-secs`.
 Set `RUST_LOG=debug` to see per-frame scores.
+
+## Training data
+
+The Santa/not-Santa model is trained with the [Is That Santa? image classification data set](https://www.kaggle.com/datasets/deepcontractor/is-that-santa-image-classification/data).
+The project stores the prepared images under `tools/train/data/santa` and `tools/train/data/not_santa`.
 
 On Linux, webcam capture requires MJPEG support at 640×480. The `--width` option controls
 the scaled output width, not the capture resolution.
