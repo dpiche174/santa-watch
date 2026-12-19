@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
@@ -39,8 +41,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,9 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -59,6 +66,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import org.webrtc.SurfaceViewRenderer
 import java.text.DateFormat
 import java.util.Date
@@ -66,6 +74,7 @@ import java.util.Date
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val repo = (application as SantaApp).repo
         setContent { MaterialTheme { Root(repo) } }
     }
@@ -75,15 +84,26 @@ class MainActivity : ComponentActivity() {
 fun Root(repo: Repository) {
     val nav = rememberNavController()
     val context = LocalContext.current
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    var notificationsGranted by remember(context) {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsGranted = it
+    }
+    val startMonitoring = {
+        if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        ListenerService.start(context)
+    }
 
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            permission.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-        }
         if (repo.isConfigured) {
-            ListenerService.start(context)
-            runCatching { repo.refresh() }
+            startMonitoring()
         }
     }
 
@@ -94,11 +114,12 @@ fun Root(repo: Repository) {
                 onSettings = { nav.navigate("settings") },
                 onClip = { nav.navigate("clip/$it") },
                 onLive = { nav.navigate("live/$it") },
+                notificationsGranted = notificationsGranted,
             )
         }
         composable("settings") {
             SettingsScreen(repo, onDone = {
-                ListenerService.start(context)
+                startMonitoring()
                 nav.navigate("home") { popUpTo("home") { inclusive = true } }
             })
         }
@@ -109,13 +130,27 @@ fun Root(repo: Repository) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(repo: Repository, onSettings: () -> Unit, onClip: (String) -> Unit, onLive: (String) -> Unit) {
-    var tab by remember { mutableStateOf(0) }
-    val connected by repo.connected.collectAsState()
+fun HomeScreen(
+    repo: Repository,
+    onSettings: () -> Unit,
+    onClip: (String) -> Unit,
+    onLive: (String) -> Unit,
+    notificationsGranted: Boolean,
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    val connected by repo.connected.collectAsStateWithLifecycle()
     var addCamera by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { runCatching { repo.refresh() }.onFailure { error = it.message } }
+    LaunchedEffect(Unit) {
+        try {
+            repo.refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "Could not load Santa Watch data"
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -133,6 +168,13 @@ fun HomeScreen(repo: Repository, onSettings: () -> Unit, onClip: (String) -> Uni
                 Tab(tab == 0, { tab = 0 }, text = { Text("Sightings") })
                 Tab(tab == 1, { tab = 1 }, text = { Text("Cameras") })
             }
+            if (!notificationsGranted) {
+                Text(
+                    "Enable notifications in app settings to receive Santa sightings.",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
             if (tab == 0) EventList(repo, onClip) else CameraList(repo, onLive, onError = { error = it })
         }
@@ -148,7 +190,7 @@ fun HomeScreen(repo: Repository, onSettings: () -> Unit, onClip: (String) -> Uni
 
 @Composable
 fun EventList(repo: Repository, onClip: (String) -> Unit) {
-    val events by repo.events.collectAsState()
+    val events by repo.events.collectAsStateWithLifecycle()
     if (events.isEmpty()) {
         Text("No sightings yet. Keep watching!", modifier = Modifier.padding(16.dp))
         return
@@ -168,7 +210,7 @@ fun EventList(repo: Repository, onClip: (String) -> Unit) {
 
 @Composable
 fun CameraList(repo: Repository, onLive: (String) -> Unit, onError: (String?) -> Unit) {
-    val cameras by repo.cameras.collectAsState()
+    val cameras by repo.cameras.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(cameras, key = { it.id }) { c ->
@@ -185,7 +227,18 @@ fun CameraList(repo: Repository, onLive: (String) -> Unit, onError: (String?) ->
                         )
                     }
                     TextButton(onClick = { onLive(c.id) }, enabled = c.online) { Text("Live") }
-                    IconButton({ scope.launch { runCatching { repo.deleteCamera(c.id) }.onFailure { onError(it.message) } } }) {
+                    IconButton({
+                        scope.launch {
+                            try {
+                                repo.deleteCamera(c.id)
+                                onError(null)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                onError(e.message ?: "Could not delete camera")
+                            }
+                        }
+                    }) {
                         Icon(Icons.Default.Delete, "Delete")
                     }
                 }
@@ -195,7 +248,7 @@ fun CameraList(repo: Repository, onLive: (String) -> Unit, onError: (String?) ->
 }
 
 @Composable
-fun AddCameraDialog(onDismiss: () -> Unit, onCreate: suspend (String) -> uniffi.santa_app_core.NewCamera) {
+fun AddCameraDialog(onDismiss: () -> Unit, onCreate: suspend (String) -> NewCamera) {
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -223,9 +276,13 @@ fun AddCameraDialog(onDismiss: () -> Unit, onCreate: suspend (String) -> uniffi.
                     enabled = name.isNotBlank(),
                     onClick = {
                         scope.launch {
-                            runCatching { onCreate(name.trim()) }
-                                .onSuccess { code = it.registrationCode }
-                                .onFailure { error = it.message }
+                            try {
+                                code = onCreate(name.trim()).registrationCode
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: "Could not create camera"
+                            }
                         }
                     },
                 ) { Text("Create") }
@@ -243,10 +300,19 @@ fun SettingsScreen(repo: Repository, onDone: () -> Unit) {
     var url by remember { mutableStateOf(repo.serverUrl) }
     var token by remember { mutableStateOf(repo.token) }
     var ice by remember { mutableStateOf(repo.iceServers.joinToString("\n")) }
+    var error by remember { mutableStateOf(repo.tokenStorageError) }
     Scaffold(topBar = { TopAppBar(title = { Text("Server settings") }) }) { padding ->
         Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(url, { url = it }, label = { Text("Server URL (https://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(token, { token = it }, label = { Text("App token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                token,
+                { token = it },
+                label = { Text("App token") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
             OutlinedTextField(
                 ice, { ice = it },
                 label = { Text("ICE servers, one per line (stun:host:port or turn:host:port|user|pass)") },
@@ -255,20 +321,28 @@ fun SettingsScreen(repo: Repository, onDone: () -> Unit) {
             Button(
                 enabled = url.isNotBlank() && token.isNotBlank(),
                 onClick = {
-                    repo.configure(url, token)
-                    repo.iceServers = ice.lines().filter { it.isNotBlank() }
-                    onDone()
+                    try {
+                        repo.configure(url, token)
+                        repo.iceServers = ice.lines().filter { it.isNotBlank() }
+                        onDone()
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message ?: "Check the server URL and app token"
+                    } catch (e: TokenStoreException) {
+                        error = e.message ?: "Could not save app token securely"
+                    }
                 },
             ) { Text("Save") }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Composable
 fun ClipScreen(repo: Repository, eventId: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val client = repo.client!!
+    val client = checkNotNull(repo.client) { "Configure the server before playing clips" }
     val player = remember {
         val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(mapOf("Authorization" to client.authHeader()))
         ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build().apply {
@@ -291,7 +365,7 @@ fun LiveScreen(repo: Repository, cameraId: String, onBack: () -> Unit) {
     val context = LocalContext.current
     var state by remember { mutableStateOf("CONNECTING") }
     val session = remember {
-        LiveSession(context, repo.client!!, cameraId, repo.iceServers) { state = it }
+        LiveSession(context, checkNotNull(repo.client) { "Configure the server before live viewing" }, cameraId, repo.iceServers) { state = it }
     }
     DisposableEffect(Unit) {
         repo.liveListener = session

@@ -1,6 +1,7 @@
 package dev.santawatch
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONObject
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -16,9 +17,8 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
-import uniffi.santa_app_core.SantaClient
 
-/** Receive-only WebRTC viewer for one camera; signaling goes through the Rust core and the cloud. */
+/** Receive-only WebRTC viewer for one camera; signaling goes through the Kotlin client and cloud. */
 class LiveSession(
     context: Context,
     private val client: SantaClient,
@@ -60,7 +60,11 @@ class LiveSession(
                     .put("candidate", c.sdp)
                     .put("sdpMid", c.sdpMid)
                     .put("sdpMLineIndex", c.sdpMLineIndex)
-                runCatching { client.liveCandidate(cameraId, sessionId, json.toString()) }
+                try {
+                    client.liveCandidate(cameraId, sessionId, json.toString())
+                } catch (e: IllegalStateException) {
+                    onState("error: ${e.message}")
+                }
             }
 
             override fun onTrack(transceiver: RtpTransceiver) {
@@ -81,7 +85,7 @@ class LiveSession(
             override fun onRenegotiationNeeded() {}
         })
         pc?.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TRACK_TYPE_VIDEO,
+            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
             RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
         )
     }
@@ -94,10 +98,14 @@ class LiveSession(
         val pc = pc ?: return
         pc.createOffer(object : SimpleSdpObserver() {
             override fun onCreateSuccess(sdp: SessionDescription) {
-                pc.setLocalDescription(SimpleSdpObserver(), sdp)
-                runCatching { client.liveOffer(cameraId, sessionId, sdp.description) }
-                    .onFailure { onState("error: ${it.message}") }
+                pc.setLocalDescription(SimpleSdpObserver { onState("error: local description failed: $it") }, sdp)
+                try {
+                    client.liveOffer(cameraId, sessionId, sdp.description)
+                } catch (e: IllegalStateException) {
+                    onState("error: ${e.message}")
+                }
             }
+            override fun onCreateFailure(error: String?) { onState("error: offer failed: $error") }
         }, MediaConstraints())
         onState("CONNECTING")
     }
@@ -112,7 +120,7 @@ class LiveSession(
 
     override fun onAnswer(cameraId: String, sessionId: String, sdp: String) {
         if (sessionId != this.sessionId) return
-        pc?.setRemoteDescription(object : SimpleSdpObserver() {
+        pc?.setRemoteDescription(object : SimpleSdpObserver({ onState("error: remote description failed: $it") }) {
             override fun onSetSuccess() {
                 synchronized(pendingCandidates) {
                     remoteSet = true
@@ -138,7 +146,11 @@ class LiveSession(
     }
 
     fun stop() {
-        runCatching { client.liveStop(cameraId, sessionId) }
+        try {
+            client.liveStop(cameraId, sessionId)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Could not send live-view stop signal", e)
+        }
         renderer?.let { track?.removeSink(it) }
         renderer?.release()
         pc?.close()
@@ -146,11 +158,15 @@ class LiveSession(
         factory.dispose()
         egl.release()
     }
+
+    private companion object {
+        const val TAG = "LiveSession"
+    }
 }
 
-open class SimpleSdpObserver : SdpObserver {
+open class SimpleSdpObserver(private val onFailure: ((String?) -> Unit)? = null) : SdpObserver {
     override fun onCreateSuccess(sdp: SessionDescription) {}
     override fun onSetSuccess() {}
-    override fun onCreateFailure(error: String?) {}
-    override fun onSetFailure(error: String?) {}
+    override fun onCreateFailure(error: String?) { onFailure?.invoke(error) }
+    override fun onSetFailure(error: String?) { onFailure?.invoke(error) }
 }

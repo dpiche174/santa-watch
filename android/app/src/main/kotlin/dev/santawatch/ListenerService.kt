@@ -12,7 +12,6 @@ import android.os.IBinder
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import uniffi.santa_app_core.SantaEvent
 
 object Notifications {
     fun sighting(context: Context, event: SantaEvent) {
@@ -38,14 +37,34 @@ object Notifications {
 /** Foreground service that keeps the WebSocket open so sightings arrive while the app is closed. */
 class ListenerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val repo = (application as SantaApp).repo
+        if (!repo.isConfigured) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("Watching for Santa")
+            .setContentIntent(openAppIntent())
             .setOngoing(true)
             .build()
         startForeground(1, notification)
-        (application as SantaApp).repo.startListening()
+        repo.startListening()
         return START_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val paused = NotificationCompat.Builder(this, CHANNEL_SERVICE)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("Santa Watch connection paused")
+            .setContentText("Open the app to reconnect after Android's background-service limit.")
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(2, paused)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        (application as SantaApp).repo.stopListening()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -54,6 +73,14 @@ class ListenerService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun openAppIntent(): PendingIntent =
+        PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
 
     companion object {
         fun start(context: Context) {
