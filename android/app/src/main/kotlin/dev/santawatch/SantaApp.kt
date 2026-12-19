@@ -5,16 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import uniffi.santa_app_core.AppListener
-import uniffi.santa_app_core.Camera
-import uniffi.santa_app_core.NewCamera
-import uniffi.santa_app_core.SantaClient
-import uniffi.santa_app_core.SantaEvent
 
 const val CHANNEL_SIGHTINGS = "sightings"
 const val CHANNEL_SERVICE = "service"
@@ -43,8 +39,13 @@ class SantaApp : Application() {
     }
 }
 
-class Repository(private val app: Application) : AppListener {
+class Repository(private val app: Application) : ClientListener {
     private val prefs: SharedPreferences = app.getSharedPreferences("santa", Context.MODE_PRIVATE)
+    private val tokenStore = TokenStore(app)
+    private var storedToken: String
+
+    var tokenStorageError: String? = null
+        private set
 
     var client: SantaClient? = null
         private set
@@ -61,25 +62,37 @@ class Repository(private val app: Application) : AppListener {
 
     var serverUrl: String
         get() = prefs.getString("server", "") ?: ""
-        private set(v) = prefs.edit().putString("server", v).apply()
+        private set(v) = prefs.edit { putString("server", v) }
     var token: String
-        get() = prefs.getString("token", "") ?: ""
-        private set(v) = prefs.edit().putString("token", v).apply()
+        get() = storedToken
+        private set(v) {
+            tokenStore.save(v)
+            storedToken = v
+            tokenStorageError = null
+        }
     var iceServers: List<String>
         get() = (prefs.getString("ice", "stun:stun.l.google.com:19302") ?: "").lines().filter { it.isNotBlank() }
-        set(v) = prefs.edit().putString("ice", v.joinToString("\n")).apply()
+        set(v) = prefs.edit { putString("ice", v.joinToString("\n")) }
 
     val isConfigured get() = serverUrl.isNotBlank() && token.isNotBlank()
 
     init {
+        storedToken = tokenStore.load().getOrElse {
+            tokenStorageError = it.message ?: "Saved token could not be read securely."
+            ""
+        }
         if (isConfigured) client = SantaClient(serverUrl, token)
     }
 
     fun configure(url: String, newToken: String) {
-        serverUrl = url.trim()
-        token = newToken.trim()
-        client?.stopListening()
-        client = SantaClient(serverUrl, token)
+        val normalizedUrl = url.trim()
+        val normalizedToken = newToken.trim()
+        require(normalizedToken.isNotBlank()) { "App token cannot be blank" }
+        val replacement = SantaClient(normalizedUrl, normalizedToken)
+        token = normalizedToken
+        serverUrl = normalizedUrl
+        client?.close()
+        client = replacement
     }
 
     fun startListening() {
@@ -93,21 +106,22 @@ class Repository(private val app: Application) : AppListener {
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val c = client ?: return@withContext
         _cameras.value = c.listCameras()
-        _events.value = c.listEvents(100u)
+        _events.value = c.listEvents(100)
     }
 
     suspend fun createCamera(name: String): NewCamera = withContext(Dispatchers.IO) {
-        val created = client!!.createCamera(name)
-        _cameras.value = client!!.listCameras()
+        val c = checkNotNull(client) { "Configure the server before adding a camera" }
+        val created = c.createCamera(name)
+        _cameras.value = c.listCameras()
         created
     }
 
     suspend fun deleteCamera(id: String) = withContext(Dispatchers.IO) {
-        client!!.deleteCamera(id)
-        _cameras.value = client!!.listCameras()
+        val c = checkNotNull(client) { "Configure the server before deleting a camera" }
+        c.deleteCamera(id)
+        _cameras.value = c.listCameras()
     }
 
-    // AppListener: called from a native thread.
     override fun onConnection(connected: Boolean) {
         _connected.value = connected
     }
