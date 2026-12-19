@@ -19,13 +19,13 @@ permissions:
 concurrency: deploy
 
 env:
-  RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+  RESOURCE_GROUP: ${{ secrets.AZURE_RESOURCE_GROUP }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p santa-cloud -p santa-proto
@@ -34,7 +34,24 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - name: Check deployment configuration
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          PG_ADMIN_PASSWORD: ${{ secrets.PG_ADMIN_PASSWORD }}
+          APP_TOKEN: ${{ secrets.APP_TOKEN }}
+        run: |
+          missing=0
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID PG_ADMIN_PASSWORD APP_TOKEN RESOURCE_GROUP; do
+            if [ -z "$(printenv "$name")" ]; then
+              echo "::error::Missing required configuration: $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
       - uses: azure/login@v2
         with:
@@ -42,16 +59,19 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Ensure resource group
-        run: az group create --name "$RESOURCE_GROUP" --location "${{ vars.AZURE_LOCATION || 'eastus' }}"
+      - name: Verify resource group
+        run: az group show --name "$RESOURCE_GROUP" --output none
 
       - name: Provision shared resources (ACR, Postgres, storage)
         id: infra
+        env:
+          PG_ADMIN_PASSWORD: ${{ secrets.PG_ADMIN_PASSWORD }}
+          APP_TOKEN: ${{ secrets.APP_TOKEN }}
         run: |
           az deployment group create \
             --resource-group "$RESOURCE_GROUP" \
             --template-file infra/main.bicep \
-            --parameters pgAdminPassword="${{ secrets.PG_ADMIN_PASSWORD }}" appToken="${{ secrets.APP_TOKEN }}" image="" \
+            --parameters pgAdminPassword="$PG_ADMIN_PASSWORD" appToken="$APP_TOKEN" image="" \
             --query properties.outputs.acrName.value -o tsv > acr_name.txt
           echo "acr=$(cat acr_name.txt)" >> "$GITHUB_OUTPUT"
 
@@ -65,11 +85,14 @@ jobs:
 
       - name: Deploy container app
         id: app
+        env:
+          PG_ADMIN_PASSWORD: ${{ secrets.PG_ADMIN_PASSWORD }}
+          APP_TOKEN: ${{ secrets.APP_TOKEN }}
         run: |
           URL=$(az deployment group create \
             --resource-group "$RESOURCE_GROUP" \
             --template-file infra/main.bicep \
-            --parameters pgAdminPassword="${{ secrets.PG_ADMIN_PASSWORD }}" appToken="${{ secrets.APP_TOKEN }}" image="$IMAGE" \
+            --parameters pgAdminPassword="$PG_ADMIN_PASSWORD" appToken="$APP_TOKEN" image="$IMAGE" \
             --query properties.outputs.appUrl.value -o tsv)
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "Deployed to $URL" >> "$GITHUB_STEP_SUMMARY"

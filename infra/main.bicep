@@ -24,6 +24,7 @@ var acrName = '${prefix}${unique}'
 var storageName = take('${prefix}${unique}', 24)
 var pgName = '${prefix}-${unique}-pg'
 var pgAdmin = 'santaadmin'
+var appName = 'santawatch'
 
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: '${prefix}-logs'
@@ -104,12 +105,13 @@ var clipsSas = storage.listServiceSAS(storage.apiVersion, {
 }).serviceSasToken
 
 resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
-  name: '${prefix}-cloud'
+  name: appName
   location: location
   properties: {
     managedEnvironmentId: env.id
     configuration: {
-      ingress: { external: true, targetPort: 8080, transport: 'auto' }
+      // Azure supplies the certificate for the generated Container Apps hostname.
+      ingress: { external: true, targetPort: 8080, transport: 'auto', allowInsecure: false }
       registries: [{ server: acr.properties.loginServer, username: acr.listCredentials().username, passwordSecretRef: 'acr-password' }]
       secrets: [
         { name: 'acr-password', value: acr.listCredentials().passwords[0].value }

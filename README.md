@@ -8,15 +8,15 @@ Monitor video feeds for Santa.
         └──── WebRTC signaling ──────────┘  └── live video peer-to-peer ───┘
 ```
 
-| Part | Path | Notes |
-|---|---|---|
-| Shared types | [crates/proto](crates/proto) | serde message types |
-| Detector | [crates/detector](crates/detector) | ONNX CNN (tract) or built-in red/white color heuristic, plus debouncing |
-| Camera service | [crates/camera](crates/camera) | webcam or video file → detection → clip upload, WebRTC live stream |
-| Cloud service | [crates/cloud](crates/cloud) | axum, Postgres, Azure Blob, WebSocket notifications + signaling |
-| App core | [crates/app-core](crates/app-core) | Rust client for the app, exposed to Kotlin with UniFFI |
-| Android app | [android](android) | Kotlin/Compose UI, Media3 clip player, WebRTC live view |
-| Azure infra | [infra/main.bicep](infra/main.bicep) | Container Apps, ACR, Postgres, Storage |
+| Part           | Path                                 | Notes                                                                   |
+| -------------- | ------------------------------------ | ----------------------------------------------------------------------- |
+| Shared types   | [crates/proto](crates/proto)         | serde message types                                                     |
+| Detector       | [crates/detector](crates/detector)   | ONNX CNN (tract) or built-in red/white color heuristic, plus debouncing |
+| Camera service | [crates/camera](crates/camera)       | webcam or video file → detection → clip upload, WebRTC live stream      |
+| Cloud service  | [crates/cloud](crates/cloud)         | axum, Postgres, Azure Blob, WebSocket notifications + signaling         |
+| App core       | [crates/app-core](crates/app-core)   | Rust client for the app, exposed to Kotlin with UniFFI                  |
+| Android app    | [android](android)                   | Kotlin/Compose UI, Media3 clip player, WebRTC live view                 |
+| Azure infra    | [infra/main.bicep](infra/main.bicep) | Container Apps, ACR, Postgres, Storage                                  |
 
 ## Run locally
 
@@ -71,12 +71,31 @@ so sightings notify you even when the app is closed (no Firebase).
 
 `.github/workflows/deploy.yml` provisions `infra/main.bicep`, builds the Docker image into ACR and deploys the
 Container App on every push to `main` that touches the cloud service.
+Azure provides HTTPS for the generated hostname, which starts with `santawatch`.
+Find the complete URL in the workflow summary or the `appUrl` deployment output.
+No custom domain or certificate setup is required.
 
 Repository configuration:
+
 - Secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (an app registration with a GitHub OIDC
-  federated credential and Contributor on the subscription/resource group), `PG_ADMIN_PASSWORD` (URL-safe
-  characters only), `APP_TOKEN` (the token the Android app uses).
-- Variables: `AZURE_RESOURCE_GROUP`, optionally `AZURE_LOCATION`.
+  federated credential and Contributor on the resource group), `AZURE_RESOURCE_GROUP`, `PG_ADMIN_PASSWORD`
+  (URL-safe characters only), and `APP_TOKEN` (the token the Android app uses).
+
+The workflow runs automatically on matching pushes to `main`. To deploy a branch, run
+**Deploy cloud service** manually in GitHub Actions and select the branch. Configure the
+OIDC federated credential for that branch as well as `main`. The resource group must exist
+before deployment; its location determines where resources are created.
+
+Generate a 48-bit app token once, save it outside the repository, and configure the same value
+as the GitHub `APP_TOKEN` secret and in the Android app:
+
+```fish
+bash scripts/generate-app-token.sh /secure/path/app-token
+gh secret set APP_TOKEN < /secure/path/app-token
+```
+
+The script refuses to overwrite an existing file. Protect the file and retain it securely:
+GitHub secrets cannot be read back. Rotating this token invalidates existing app credentials.
 
 The cloud service keeps its WebSocket hub in memory, so the Container App is pinned to a single replica.
 
