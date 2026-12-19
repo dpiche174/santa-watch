@@ -122,6 +122,12 @@ class Repository(private val app: Application) : ClientListener {
         _cameras.value = c.listCameras()
     }
 
+    suspend fun deleteClip(id: String) = withContext(Dispatchers.IO) {
+        val c = checkNotNull(client) { "Configure the server before deleting a clip" }
+        c.deleteClip(id)
+        _events.update { events -> events.filterNot { it.id == id } }
+    }
+
     override fun onConnection(connected: Boolean) {
         _connected.value = connected
     }

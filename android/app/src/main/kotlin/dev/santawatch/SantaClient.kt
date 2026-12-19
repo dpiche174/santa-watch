@@ -104,6 +104,13 @@ class SantaClient(
         }
     }
 
+    suspend fun deleteClip(eventId: String) = withContext(Dispatchers.IO) {
+        val request = request(endpoint("api/events/${UUID.fromString(eventId)}/clip"))
+            .delete()
+            .build()
+        execute(request) { }
+    }
+
     fun clipUrl(eventId: String): String =
         endpoint("api/events/${UUID.fromString(eventId)}/clip").toString()
 

@@ -8,8 +8,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,11 +35,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -176,7 +181,7 @@ fun HomeScreen(
                 )
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
-            if (tab == 0) EventList(repo, onClip) else CameraList(repo, onLive, onError = { error = it })
+            if (tab == 0) EventList(repo, onClip, onError = { error = it }) else CameraList(repo, onLive, onError = { error = it })
         }
     }
 
@@ -189,22 +194,84 @@ fun HomeScreen(
 }
 
 @Composable
-fun EventList(repo: Repository, onClip: (String) -> Unit) {
+fun EventList(repo: Repository, onClip: (String) -> Unit, onError: (String?) -> Unit) {
     val events by repo.events.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var clipToDelete by remember { mutableStateOf<SantaEvent?>(null) }
     if (events.isEmpty()) {
         Text("No sightings yet. Keep watching!", modifier = Modifier.padding(16.dp))
-        return
-    }
-    LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(events, key = { it.id }) { e ->
-            Card(Modifier.fillMaxWidth().clickable(enabled = e.hasClip) { onClip(e.id) }) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("🎅 ${e.cameraName}", style = MaterialTheme.typography.titleMedium)
-                    Text(DateFormat.getDateTimeInstance().format(Date(e.detectedAtMillis)))
-                    Text(if (e.hasClip) "Tap to watch the clip" else "Clip uploading…")
+    } else {
+        LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(events, key = { it.id }) { event ->
+                val dismissState = rememberSwipeToDismissBoxState()
+                LaunchedEffect(dismissState.settledValue) {
+                    if (dismissState.settledValue == SwipeToDismissBoxValue.EndToStart) {
+                        clipToDelete = event
+                        dismissState.reset()
+                    }
+                }
+                SwipeToDismissBox(
+                    state = dismissState,
+                    enableDismissFromStartToEnd = false,
+                    enableDismissFromEndToStart = event.hasClip,
+                    backgroundContent = {
+                        if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.errorContainer)
+                                    .padding(horizontal = 20.dp),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                Icon(Icons.Default.Delete, "Delete clip", tint = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                    },
+                ) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(
+                                Modifier.weight(1f).clickable(enabled = event.hasClip) { onClip(event.id) },
+                            ) {
+                                Text("🎅 ${event.cameraName}", style = MaterialTheme.typography.titleMedium)
+                                Text(DateFormat.getDateTimeInstance().format(Date(event.detectedAtMillis)))
+                                Text(if (event.hasClip) "Tap to watch the clip" else "Clip uploading…")
+                            }
+                            if (event.hasClip) {
+                                IconButton(onClick = { clipToDelete = event }) {
+                                    Icon(Icons.Default.Delete, "Delete clip")
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    clipToDelete?.let { event ->
+        AlertDialog(
+            onDismissRequest = { clipToDelete = null },
+            title = { Text("Delete clip?") },
+            text = { Text("Delete the clip from ${event.cameraName}? This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipToDelete = null
+                        scope.launch {
+                            try {
+                                repo.deleteClip(event.id)
+                                onError(null)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                onError(e.message ?: "Could not delete clip")
+                            }
+                        }
+                    },
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { clipToDelete = null }) { Text("Cancel") } },
+        )
     }
 }
 

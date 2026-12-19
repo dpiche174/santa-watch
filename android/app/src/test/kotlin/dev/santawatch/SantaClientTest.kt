@@ -75,6 +75,27 @@ class SantaClientTest {
     }
 
     @Test
+    fun deleteClipSendsAuthenticatedDeleteRequest() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.start()
+        val client = SantaClient(server.url("/").toString(), "test-token")
+        val eventId = "123e4567-e89b-12d3-a456-426614174000"
+
+        try {
+            client.deleteClip(eventId)
+            val request = server.takeRequest()
+
+            assertEquals("DELETE", request.method)
+            assertEquals("/api/events/$eventId/clip", request.path)
+            assertEquals("Bearer test-token", request.getHeader("Authorization"))
+        } finally {
+            client.close()
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun unauthorizedResponseRaisesExplicitError() {
         val server = MockWebServer()
         server.enqueue(MockResponse().setResponseCode(401))
