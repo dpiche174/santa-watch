@@ -8,6 +8,8 @@ use async_trait::async_trait;
 pub trait BlobStore: Send + Sync {
     async fn put(&self, key: &str, data: Vec<u8>) -> Result<()>;
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
+    /// Delete a blob, succeeding if it is already absent.
+    async fn delete(&self, key: &str) -> Result<()>;
 }
 
 /// Local filesystem store, used for development.
@@ -40,6 +42,14 @@ impl BlobStore for LocalBlobStore {
         match tokio::fs::read(self.path(key)?).await {
             Ok(d) => Ok(Some(d)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn delete(&self, key: &str) -> Result<()> {
+        match tokio::fs::remove_file(self.path(key)?).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.into()),
         }
     }
@@ -95,6 +105,26 @@ impl BlobStore for AzureBlobStore {
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
+
         Ok(Some(resp.error_for_status()?.bytes().await?.to_vec()))
+    }
+
+    async fn delete(&self, key: &str) -> Result<()> {
+        let resp = self
+            .client
+            .delete(self.url(key))
+            .header("x-ms-version", "2022-11-02")
+            .send()
+            .await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND
+            && resp
+                .headers()
+                .get("x-ms-error-code")
+                .is_some_and(|code| code == "BlobNotFound")
+        {
+            return Ok(());
+        }
+        resp.error_for_status()?;
+        Ok(())
     }
 }

@@ -12,6 +12,7 @@ pub struct Hub {
     apps: broadcast::Sender<ServerToApp>,
     cameras: Mutex<HashMap<Uuid, (u64, mpsc::UnboundedSender<ServerToCamera>)>>,
     next_conn: Mutex<u64>,
+    pub(crate) clip_write: tokio::sync::Mutex<()>,
 }
 
 impl Default for Hub {
@@ -20,6 +21,7 @@ impl Default for Hub {
             apps: broadcast::channel(256).0,
             cameras: Default::default(),
             next_conn: Default::default(),
+            clip_write: Default::default(),
         }
     }
 }

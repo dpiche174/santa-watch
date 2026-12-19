@@ -36,7 +36,7 @@ pub trait Store: Send + Sync {
         detected_at: DateTime<Utc>,
         confidence: f32,
     ) -> Result<SantaEvent>;
-    async fn set_clip(&self, event_id: Uuid) -> Result<Option<SantaEvent>>;
+    async fn set_clip(&self, event_id: Uuid, has_clip: bool) -> Result<Option<SantaEvent>>;
     async fn get_event(&self, id: Uuid) -> Result<Option<SantaEvent>>;
     /// Newest first.
     async fn list_events(
@@ -139,10 +139,10 @@ impl Store for MemoryStore {
         Ok(ev)
     }
 
-    async fn set_clip(&self, event_id: Uuid) -> Result<Option<SantaEvent>> {
+    async fn set_clip(&self, event_id: Uuid, has_clip: bool) -> Result<Option<SantaEvent>> {
         let mut g = self.inner.lock().unwrap();
         Ok(g.events.iter_mut().find(|e| e.id == event_id).map(|e| {
-            e.has_clip = true;
+            e.has_clip = has_clip;
             e.clone()
         }))
     }

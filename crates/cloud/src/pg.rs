@@ -137,9 +137,10 @@ impl Store for PgStore {
         })
     }
 
-    async fn set_clip(&self, event_id: Uuid) -> Result<Option<SantaEvent>> {
-        let n = sqlx::query("UPDATE events SET has_clip = TRUE WHERE id = $1")
+    async fn set_clip(&self, event_id: Uuid, has_clip: bool) -> Result<Option<SantaEvent>> {
+        let n = sqlx::query("UPDATE events SET has_clip = $2 WHERE id = $1")
             .bind(event_id)
+            .bind(has_clip)
             .execute(&self.pool)
             .await?
             .rows_affected();

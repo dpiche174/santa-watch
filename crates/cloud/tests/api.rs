@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
 use santa_cloud::{
-    blob::LocalBlobStore,
+    blob::{BlobStore, LocalBlobStore},
     routes::router,
     state::{AppState, Hub},
     store::MemoryStore,
@@ -26,20 +26,22 @@ impl Drop for TempDir {
 
 async fn spawn() -> (String, reqwest::Client, TempDir) {
     let dir = TempDir(std::env::temp_dir().join(format!("santa-test-{}", Uuid::new_v4())));
+    let blobs = Arc::new(LocalBlobStore::new(&dir.0));
+    let (host, http) = spawn_with_blobs(blobs).await;
+    (host, http, dir)
+}
+
+async fn spawn_with_blobs(blobs: Arc<dyn BlobStore>) -> (String, reqwest::Client) {
     let state = AppState {
         store: Arc::new(MemoryStore::default()),
-        blobs: Arc::new(LocalBlobStore::new(&dir.0)),
+        blobs,
         hub: Arc::new(Hub::default()),
         app_token: Arc::new(APP_TOKEN.into()),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
-    (
-        format!("127.0.0.1:{}", addr.port()),
-        reqwest::Client::new(),
-        dir,
-    )
+    (format!("127.0.0.1:{}", addr.port()), reqwest::Client::new())
 }
 
 async fn ws_connect(url: String, bearer: Option<&str>) -> Ws {
@@ -169,12 +171,146 @@ async fn registration_code_is_single_use() {
     );
 }
 
+mod clip_deletion_tests {
+    use super::*;
+    #[tokio::test]
+    async fn app_can_delete_clip_without_deleting_event() {
+        let (host, http, dir) = spawn().await;
+        let (_, token) = register(&host, &http).await;
+        let event = post_event(&host, &http, &token).await;
+        let url = format!("http://{host}/api/events/{}/clip", event.id);
+        assert_eq!(
+            http.put(format!("http://{host}/api/camera/events/{}/clip", event.id))
+                .bearer_auth(&token)
+                .body(vec![1, 2, 3])
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+        assert_eq!(http.delete(&url).send().await.unwrap().status(), 401);
+        assert_eq!(
+            http.delete(&url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert!(dir.0.join(format!("{}.mp4", event.id)).exists());
+        assert_eq!(
+            http.delete(&url)
+                .bearer_auth(APP_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+        assert!(!dir.0.join(format!("{}.mp4", event.id)).exists());
+        assert_eq!(
+            http.get(&url)
+                .bearer_auth(APP_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        let events: Vec<SantaEvent> = http
+            .get(format!("http://{host}/api/events"))
+            .bearer_auth(APP_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, event.id);
+        assert!(!events[0].has_clip);
+        assert_eq!(
+            http.delete(&url)
+                .bearer_auth(APP_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+        let missing = format!("http://{host}/api/events/{}/clip", Uuid::new_v4());
+        assert_eq!(
+            http.delete(missing)
+                .bearer_auth(APP_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+    }
+
+    struct DeleteFails;
+
+    #[async_trait::async_trait]
+    impl BlobStore for DeleteFails {
+        async fn put(&self, _: &str, _: Vec<u8>) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        async fn get(&self, _: &str) -> anyhow::Result<Option<Vec<u8>>> {
+            Ok(Some(vec![1]))
+        }
+
+        async fn delete(&self, _: &str) -> anyhow::Result<()> {
+            anyhow::bail!("storage unavailable")
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_clip_deletion_keeps_event_marked_as_having_clip() {
+        let (host, http) = spawn_with_blobs(Arc::new(DeleteFails)).await;
+        let (_, token) = register(&host, &http).await;
+        let event = post_event(&host, &http, &token).await;
+        assert_eq!(
+            http.put(format!("http://{host}/api/camera/events/{}/clip", event.id))
+                .bearer_auth(token)
+                .body(vec![1])
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+        assert_eq!(
+            http.delete(format!("http://{host}/api/events/{}/clip", event.id))
+                .bearer_auth(APP_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            500
+        );
+        let events: Vec<SantaEvent> = http
+            .get(format!("http://{host}/api/events"))
+            .bearer_auth(APP_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(events[0].has_clip);
+    }
+}
+
 #[tokio::test]
 async fn event_and_clip_flow_notifies_app() {
     let (host, http, _d) = spawn().await;
     let (cam, token) = register(&host, &http).await;
     let mut app = ws_connect(format!("ws://{host}/ws/app?token={APP_TOKEN}"), None).await;
-
     let ev = post_event(&host, &http, &token).await;
     match recv_json::<ServerToApp>(&mut app).await {
         ServerToApp::Event { event } => {

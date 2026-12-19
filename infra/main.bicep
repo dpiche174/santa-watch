@@ -100,7 +100,7 @@ var clipsSas = storage.listServiceSAS(storage.apiVersion, {
   canonicalizedResource: '/blob/${storage.name}/clips'
   signedResource: 'c'
   signedProtocol: 'https'
-  signedPermission: 'rwl'
+  signedPermission: 'rwdl'
   signedExpiry: sasExpiry
 }).serviceSasToken
 
