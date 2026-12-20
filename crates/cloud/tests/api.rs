@@ -171,14 +171,16 @@ async fn registration_code_is_single_use() {
     );
 }
 
-mod clip_deletion_tests {
+mod event_deletion_tests {
     use super::*;
     #[tokio::test]
-    async fn app_can_delete_clip_without_deleting_event() {
+    async fn app_can_delete_event_and_clip() {
         let (host, http, dir) = spawn().await;
         let (_, token) = register(&host, &http).await;
         let event = post_event(&host, &http, &token).await;
-        let url = format!("http://{host}/api/events/{}/clip", event.id);
+        let url = format!("http://{host}/api/events/{}", event.id);
+        let clip_url = format!("{url}/clip");
+        let other = post_event(&host, &http, &token).await;
         assert_eq!(
             http.put(format!("http://{host}/api/camera/events/{}/clip", event.id))
                 .bearer_auth(&token)
@@ -199,6 +201,15 @@ mod clip_deletion_tests {
                 .status(),
             401
         );
+        assert_eq!(
+            http.delete(&clip_url)
+                .bearer_auth(APP_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            405
+        );
         assert!(dir.0.join(format!("{}.mp4", event.id)).exists());
         assert_eq!(
             http.delete(&url)
@@ -211,7 +222,7 @@ mod clip_deletion_tests {
         );
         assert!(!dir.0.join(format!("{}.mp4", event.id)).exists());
         assert_eq!(
-            http.get(&url)
+            http.get(&clip_url)
                 .bearer_auth(APP_TOKEN)
                 .send()
                 .await
@@ -229,8 +240,7 @@ mod clip_deletion_tests {
             .await
             .unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].id, event.id);
-        assert!(!events[0].has_clip);
+        assert_eq!(events[0].id, other.id);
         assert_eq!(
             http.delete(&url)
                 .bearer_auth(APP_TOKEN)
@@ -238,9 +248,38 @@ mod clip_deletion_tests {
                 .await
                 .unwrap()
                 .status(),
+            404
+        );
+        assert_eq!(
+            http.put(format!("http://{host}/api/camera/events/{}/clip", event.id))
+                .bearer_auth(&token)
+                .body(vec![1])
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        assert_eq!(
+            http.delete(format!("http://{host}/api/events/{}", other.id))
+                .bearer_auth(APP_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             204
         );
-        let missing = format!("http://{host}/api/events/{}/clip", Uuid::new_v4());
+        let events: Vec<SantaEvent> = http
+            .get(format!("http://{host}/api/events"))
+            .bearer_auth(APP_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(events.is_empty());
+        let missing = format!("http://{host}/api/events/{}", Uuid::new_v4());
         assert_eq!(
             http.delete(missing)
                 .bearer_auth(APP_TOKEN)
@@ -270,7 +309,7 @@ mod clip_deletion_tests {
     }
 
     #[tokio::test]
-    async fn failed_clip_deletion_keeps_event_marked_as_having_clip() {
+    async fn failed_clip_deletion_keeps_event() {
         let (host, http) = spawn_with_blobs(Arc::new(DeleteFails)).await;
         let (_, token) = register(&host, &http).await;
         let event = post_event(&host, &http, &token).await;
@@ -285,7 +324,7 @@ mod clip_deletion_tests {
             204
         );
         assert_eq!(
-            http.delete(format!("http://{host}/api/events/{}/clip", event.id))
+            http.delete(format!("http://{host}/api/events/{}", event.id))
                 .bearer_auth(APP_TOKEN)
                 .send()
                 .await

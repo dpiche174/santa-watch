@@ -80,11 +80,12 @@ Repository configuration:
 
 The cloud service keeps its WebSocket hub in memory, so the Container App is pinned to a single replica.
 
-An authenticated app can delete a recording with `DELETE /api/events/{event_id}/clip`.
-The endpoint returns `204` for an existing event, even when its clip is already absent,
-and `404` for an unknown event. The event remains in the history with `has_clip: false`;
-refresh the event list after deletion. If an upload starts later, it can add a new clip.
-Redeploy the Azure infrastructure to grant the clip SAS delete permission before using this endpoint.
+An authenticated app can delete an event and its recording with `DELETE /api/events/{event_id}`.
+The endpoint returns `204` for an existing event, including one without a clip, and `404`
+for an unknown or already-deleted event. Refresh the event list after deletion; a later
+clip upload for that event is rejected. If deletion fails after the clip is removed,
+retry the request to remove the event. Azure infrastructure must grant the clip SAS
+delete permission.
 
 ## Development
 

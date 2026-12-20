@@ -158,6 +158,14 @@ impl Store for PgStore {
         r.as_ref().map(event_from).transpose()
     }
 
+    async fn delete_event(&self, id: Uuid) -> Result<bool> {
+        let result = sqlx::query("DELETE FROM events WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     async fn list_events(
         &self,
         since: Option<DateTime<Utc>>,

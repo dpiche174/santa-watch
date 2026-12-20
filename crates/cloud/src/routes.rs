@@ -33,7 +33,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/camera/events", post(create_event))
         .route("/api/camera/events/{id}/clip", put(upload_clip))
         .route("/api/events", get(list_events))
-        .route("/api/events/{id}/clip", get(get_clip).delete(delete_clip))
+        .route("/api/events/{id}", axum::routing::delete(delete_event))
+        .route("/api/events/{id}/clip", get(get_clip))
         .route("/ws/app", get(ws_app))
         .route("/ws/camera", get(ws_camera))
         .layer(DefaultBodyLimit::max(MAX_CLIP_BYTES))
@@ -227,7 +228,7 @@ async fn get_clip(
     Ok(([(header::CONTENT_TYPE, "video/mp4")], data).into_response())
 }
 
-async fn delete_clip(
+async fn delete_event(
     State(s): State<AppState>,
     _: AppAuth,
     Path(id): Path<Uuid>,
@@ -235,11 +236,11 @@ async fn delete_clip(
     let _guard = s.hub.clip_write.lock().await;
     s.store.get_event(id).await?.ok_or(ApiError::NotFound)?;
     s.blobs.delete(&clip_key(id)).await?;
-    s.store
-        .set_clip(id, false)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    Ok(StatusCode::NO_CONTENT)
+    if s.store.delete_event(id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::NotFound)
+    }
 }
 
 async fn ws_app(State(s): State<AppState>, _: AppAuth, ws: WebSocketUpgrade) -> Response {
